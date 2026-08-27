@@ -34,3 +34,5 @@ jobs:
           path: data/ws/
           retention-days: 30
           if-no-files-found: warn
+
+# touch para forzar registro del workflow
