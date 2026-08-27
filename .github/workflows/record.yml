@@ -1,0 +1,36 @@
+name: record
+on:
+  schedule:
+    - cron: "10 */5 * * *"   # cada 5h; cada job graba 5h18m -> ~8min de solape
+  workflow_dispatch:
+    inputs:
+      duration_min:
+        description: "minutos a grabar"
+        default: "318"
+
+permissions:
+  contents: read
+
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    timeout-minutes: 345
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install websockets
+      - name: grabar
+        env:
+          DATA_DIR: data/ws
+          DURATION_MIN: ${{ github.event.inputs.duration_min || '318' }}
+          END_UTC: "2026-09-02T14:00:00+00:00"
+        run: python -u scripts/ws_recorder.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ws-${{ github.run_id }}
+          path: data/ws/
+          retention-days: 30
+          if-no-files-found: warn
