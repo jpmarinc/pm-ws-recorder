@@ -1,7 +1,7 @@
 name: record
 on:
   schedule:
-    - cron: "10 */5 * * *"   # cada 5h; cada job graba 5h18m -> ~8min de solape
+    - cron: "10 */5 * * *"   # respaldo; la continuidad real la da el auto-encadenado
   workflow_dispatch:
     inputs:
       duration_min:
@@ -10,6 +10,7 @@ on:
 
 permissions:
   contents: read
+  actions: write   # para que cada run dispare el siguiente
 
 jobs:
   record:
@@ -35,5 +36,16 @@ jobs:
           path: data/ws/
           retention-days: 30
           if-no-files-found: warn
-
-# touch para forzar registro del workflow
+      - name: encadenar siguiente tramo
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          now=$(date -u +%s)
+          end=$(date -u -d "2026-09-02T14:00:00+00:00" +%s)
+          if [ "$now" -ge "$end" ]; then echo "ventana de grabacion terminada, no encadeno"; exit 0; fi
+          otros=$(gh api "repos/${{ github.repository }}/actions/runs?per_page=20" \
+            --jq '[.workflow_runs[] | select(.id != ${{ github.run_id }}) | select(.status == "in_progress" or .status == "queued")] | length')
+          if [ "$otros" -gt 0 ]; then echo "hay $otros run(s) activos, no encadeno"; exit 0; fi
+          gh workflow run record.yml -R "${{ github.repository }}"
+          echo "siguiente tramo disparado"
