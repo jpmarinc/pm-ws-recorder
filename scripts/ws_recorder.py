@@ -125,6 +125,43 @@ async def binance_task(writer: HourlyWriter):
             await asyncio.sleep(3)
 
 
+COINBASE_WS = "wss://ws-feed.exchange.coinbase.com"
+COINBASE_PRODUCTS = ["BTC-USD", "ETH-USD", "SOL-USD", "XRP-USD"]
+
+
+async def coinbase_task(writer: HourlyWriter):
+    """Fallback de spot para runners en EE.UU. (Binance responde 451 ahi)."""
+    sub = {"type": "subscribe", "product_ids": COINBASE_PRODUCTS,
+           "channels": ["ticker"]}
+    last_mid = {}
+    while datetime.now(timezone.utc) < END:
+        try:
+            async with websockets.connect(COINBASE_WS, ping_interval=20) as ws:
+                await ws.send(json.dumps(sub))
+                log("coinbase conectado")
+                async for raw in ws:
+                    ns = time.time_ns()
+                    d = json.loads(raw)
+                    if d.get("type") != "ticker":
+                        continue
+                    sym = d.get("product_id", "")
+                    try:
+                        mid = (float(d["best_bid"]) + float(d["best_ask"])) / 2
+                    except (KeyError, ValueError):
+                        continue
+                    if last_mid.get(sym) == mid:
+                        continue
+                    last_mid[sym] = mid
+                    writer.write({"ns": ns, "s": sym,
+                                  "b": d["best_bid"], "a": d["best_ask"]})
+                    counters["binance"] += 1
+                    if datetime.now(timezone.utc) >= END:
+                        return
+        except Exception as e:
+            log(f"coinbase reconectando: {type(e).__name__} {e}")
+            await asyncio.sleep(3)
+
+
 async def clob_window(tokens: dict, until_ts: float, writer: HourlyWriter):
     """Una conexion por ventana, suscrita a los tokens UP de los 4 activos.
 
@@ -223,9 +260,11 @@ async def main():
         from datetime import timedelta
         END = datetime.now(timezone.utc).replace(microsecond=0) + timedelta(seconds=60)
         log("SMOKE: grabando 60s")
-    bw, cw = HourlyWriter("binance"), HourlyWriter("clob")
-    log(f"grabando hasta {END.isoformat()}")
-    tasks = [asyncio.create_task(binance_task(bw)), asyncio.create_task(clob_task(cw))]
+    spot_feed = os.environ.get("SPOT_FEED", "binance")
+    spot = coinbase_task if spot_feed == "coinbase" else binance_task
+    bw, cw = HourlyWriter(spot_feed), HourlyWriter("clob")
+    log(f"grabando hasta {END.isoformat()} (spot: {spot_feed})")
+    tasks = [asyncio.create_task(spot(bw)), asyncio.create_task(clob_task(cw))]
     fl = asyncio.create_task(flusher(bw, cw))
     await asyncio.wait(tasks, timeout=(END - datetime.now(timezone.utc)).total_seconds() + 30)
     for t in [*tasks, fl]:
