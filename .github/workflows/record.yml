@@ -44,7 +44,7 @@ jobs:
           now=$(date -u +%s)
           end=$(date -u -d "2026-09-02T14:00:00+00:00" +%s)
           if [ "$now" -ge "$end" ]; then echo "ventana de grabacion terminada, no encadeno"; exit 0; fi
-          otros=$(gh api "repos/${{ github.repository }}/actions/runs?per_page=20" \
+          otros=$(gh api "repos/${{ github.repository }}/actions/workflows/record.yml/runs?per_page=20" \
             --jq '[.workflow_runs[] | select(.id != ${{ github.run_id }}) | select(.status == "in_progress" or .status == "queued")] | length')
           if [ "$otros" -gt 0 ]; then echo "hay $otros run(s) activos, no encadeno"; exit 0; fi
           gh workflow run record.yml -R "${{ github.repository }}"
